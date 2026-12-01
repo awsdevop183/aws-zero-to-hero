@@ -57,12 +57,35 @@ VPC:            same VPC as your EC2s
 Public access:  No
 Security group: allow port 3306 from EC2 security group only
 ```
+## Create an EC2 and install mysql server
+
+``` bash
+sudo apt update && apt install mysql-server -y
+sudo vi /etc/mysql/mysql.conf.f/mysqld.conf
+```
+change bind address 127.0.0.1 to 0.0.0.0
+
+``bash
+sudo systemctl daemon-reload
+sudo systemctl restart mysql
+```
+
+mysql
+
+CREATE DATABASE IF NOT EXISTS shopscale;
+
+CREATE USER 'appuser'@'%' IDENTIFIED BY 'India156789';
+
+GRANT ALL PRIVILEGES ON shopscale.* TO 'appuser'@'%';
+
+FLUSH PRIVILEGES;
+
 
 ### 1.2 Seed the database
 Run this once from any EC2 in the same VPC:
 ```bash
 sudo apt install mysql-client -y
-mysql -h YOUR_RDS_ENDPOINT -u admin -p < schema.sql
+mysql -h YOUR_RDS_ENDPOINT -u  -p < schema.sql
 ```
 
 Verify:
@@ -96,16 +119,19 @@ sudo apt update && sudo apt upgrade -y
 sudo apt install python3 python3-pip python3-venv -y
 
 # Create app directory
-sudo mkdir /app
-sudo chown ubuntu:ubuntu /app
-cd /app
+sudo mkdir /opt/app
+sudo chown -R ubuntu:ubuntu /opt/app
+cd /opt/app
+
+apt install python3-pip -y
+apt install python3.14-venv -y
 
 # Create virtual environment
-python3 -m venv venv
-source venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 
 # Install packages
-pip install flask gunicorn mysql-connector-python
+pip install -r requirements.txt
 ```
 
 ### 2.3 Deploy app files
@@ -114,18 +140,18 @@ pip install flask gunicorn mysql-connector-python
 scp -i your-key.pem app.py ubuntu@<ec2-public-ip>:/app/
 
 # Or create directly on EC2
-vi /app/app.py    # paste app.py contents
+vi /opt/app.py    # paste app.py contents
 ```
 
 ### 2.4 Create env file
 ```bash
-sudo vi /etc/shopscale.env
+sudo vi /opt/app/shopscale.env
 ```
 
 ```ini
 DB_HOST=asg.c8pqywawgz1b.us-east-1.rds.amazonaws.com
 DB_PORT=3306
-DB_USER=admin
+DB_USER=appuser
 DB_PASS=India156789
 DB_NAME=shopscale
 INSTANCE_ID=placeholder
@@ -134,7 +160,7 @@ SECRET_KEY=HKsdhksjh87hshd789ihhdshdshd7
 
 ```bash
 # Lock down the file (contains credentials)
-sudo chmod 600 /etc/shopscale.env
+sudo chmod 600 /opt/app/shopscale.env
 ```
 
 ### 2.5 Create systemd service
@@ -152,17 +178,17 @@ After=network.target
 
 [Service]
 User=ubuntu
-WorkingDirectory=/app
-EnvironmentFile=/etc/shopscale.env
+WorkingDirectory=/opt/app
+EnvironmentFile=/opt/app/shopscale.env
 ExecStartPre=+/bin/bash -c '\
   TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" \
     -H "X-aws-ec2-metadata-token-ttl-seconds: 21600"); \
   INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
     http://169.254.169.254/latest/meta-data/instance-id); \
-  grep -q "^INSTANCE_ID=" /etc/shopscale.env \
-    && sed -i "s/^INSTANCE_ID=.*/INSTANCE_ID=$INSTANCE_ID/" /etc/shopscale.env \
-    || echo "INSTANCE_ID=$INSTANCE_ID" >> /etc/shopscale.env'
-ExecStart=/app/venv/bin/gunicorn --workers 4 --bind 0.0.0.0:80 app:app
+  grep -q "^INSTANCE_ID=" /opt/app/shopscale.env \
+    && sed -i "s/^INSTANCE_ID=.*/INSTANCE_ID=$INSTANCE_ID/" /opt/app/shopscale.env \
+    || echo "INSTANCE_ID=$INSTANCE_ID" >> /opt/app/shopscale.env'
+ExecStart=/opt/app/.venv/bin/gunicorn --workers 4 --bind 0.0.0.0:80 app:app
 Restart=always
 RestartSec=5
 
@@ -184,10 +210,10 @@ If gunicorn needs to bind to port 80, grant the Python binary permission to use 
 
 ```bash
 # Step 1: Find the real Python binary (venv uses symlinks)
-readlink -f /app/venv/bin/python3
+readlink -f /opt/app/.venv/bin/python3
 
 # Step 2: Apply the capability to the real binary path from Step 1
-sudo setcap 'cap_net_bind_service=+ep' /usr/bin/python3.12
+sudo setcap 'cap_net_bind_service=+ep' /usr/bin/python3.14
 ```
 
 # Restart shopscale service
